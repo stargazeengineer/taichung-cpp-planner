@@ -28,7 +28,13 @@ int main(){
     UserConfig c;c.wantIds={0,3,6,7,48};
     auto d=runDfs(c),g=runGreedy(c),b=runBfs(c);check(d,c);check(g,c);check(b,c);
     assert(d.optimal&&b.optimal&&d.steps.size()==5&&b.steps.size()==5&&abs(d.cost-182.2)<1e-7&&abs(b.cost-d.cost)<1e-7);
-    c.days=4;c.wantIds=preset10;d=runDfs(c);check(d,c);assert(d.optimal&&d.steps.size()==10&&abs(d.cost-659.4)<1e-7);
+    c.days=4;c.wantIds=preset10;d=runDfs(c);b=runBfs(c);check(d,c);check(b,c);
+    assert(d.optimal&&b.optimal&&d.steps.size()==10&&b.steps.size()==10&&abs(d.cost-659.4)<1e-7&&abs(b.cost-d.cost)<1e-7);
+    assert(b.steps.front().day==1&&b.steps.back().day==4);
+    // This exact run exceeds the old 500k generated-state cap.
+    c.wantIds.push_back(3);b=runBfs(c);d=runDfs(c);check(b,c);check(d,c);
+    assert(b.optimal&&d.optimal&&b.steps.size()==11&&b.generated>500000&&abs(b.cost-d.cost)<1e-7);
+    cout<<"11 spots/4 days: BFS="<<b.cost<<", DFS="<<d.cost<<", generated="<<b.generated<<"\n";
     c.days=2;c.wantIds.clear();for(int i=0;i<spotCnt;i++)if(spots[i].id!=130)c.wantIds.push_back(spots[i].id);
     g=runGreedy(c);check(g,c);assert(g.steps.size()==7&&abs(g.cost-323.1)<1e-7);
     c.days=1;c.maxBudget=1;c.wantIds={0,130};for(auto r:{runDfs(c),runGreedy(c),runBfs(c)}){check(r,c);assert(r.steps.empty());}
@@ -44,21 +50,31 @@ int main(){
         SearchBudget limit;limit.stateLimit=2;
         auto r=algo==0?runDfs(c,limit):algo==1?runGreedy(c,limit):runBfs(c,limit);
         check(r,c);assert(r.status=="STATE LIMIT"&&r.generated==2&&!r.optimal);
-        SearchBudget expired;expired.start-=chrono::seconds(6);
+        SearchBudget expired;expired.timeLimitMs=5000;expired.start-=chrono::seconds(6);
         r=algo==0?runDfs(c,expired):algo==1?runGreedy(c,expired):runBfs(c,expired);
         check(r,c);assert(r.status=="TIME LIMIT"&&r.generated==0&&!r.optimal);
     }
     // Larger cases: BFS must retain at least the common feasible seed.
     c.wantIds.clear();for(int i=0;i<spotCnt;i++)if(spots[i].id!=130)c.wantIds.push_back(spots[i].id);
     for(int days:{2,3,4}) {
-        c.days=days;g=runGreedy(c);b=runBfs(c);d=runDfs(c);
+        c.days=days;g=runGreedy(c);SearchBudget bb,dd;bb.stateLimit=500000;dd.stateLimit=500000;b=runBfs(c,bb);d=runDfs(c,dd);
         check(b,c);check(d,c);check(g,c);
         for(const auto& r:{b,d}) {
-            assert(r.generated<=SEARCH_STATE_LIMIT);
+            assert(r.generated<=500000);
             assert(r.steps.size()>g.steps.size()||(r.steps.size()==g.steps.size()&&r.cost<=g.cost+1e-7));
         }
         assert(b.steps.front().day==1&&b.steps.back().day>1);
     }
+    assert(SEARCH_LIMIT_MS==0&&SEARCH_STATE_LIMIT==0);
+    // Full search: independent BFS improves the seed and supports multiple days.
+    c.days=3;c.wantIds={0,3,6,7,48,16,83};
+    d=runDfs(c);b=runBfs(c);check(d,c);check(b,c);
+    assert(b.optimal&&d.optimal&&b.steps.size()==7&&abs(b.cost-d.cost)<1e-7);
+    assert(b.nodes>0&&b.pruned>0&&b.solutionSource=="BFS search");
+    cout<<"7 spots/3 days exact: DFS="<<d.cost<<", BFS="<<b.cost<<", BFS states="<<b.generated<<", duplicates="<<b.pruned<<"\n";
+    for(auto& p:b.steps)cout<<p.day<<":"<<spots[p.spotIdx].id<<" ";cout<<"\n";
+    auto single=string(planner_solve("2|0|custom|0,3,6,7,48|name|s0|24.137|120.687|9|11|bfs|0"));
+    assert(single.find("BFS + Memo + Greedy seed")!=string::npos&&single.find("DFS + Branch &amp; Bound")==string::npos);
     assert(string(planner_preview("xy|s0|24.137|120.687|31|11")).find("error")!=string::npos);
     assert(string(planner_solve("2|0|custom||name|s0|24.137|120.687|9|11")).find("error")!=string::npos);
     cout<<"PASS: location matching, original 5/10/28 cases, optional NCHU, budget, validation, itinerary consistency, shared limits and multi-day BFS\n";

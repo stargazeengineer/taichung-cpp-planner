@@ -9,6 +9,23 @@ struct BFSNode {
     PlanStep step{}; // spotIdx == -1 denotes root or a next-day transition.
 };
 
+// Identical states have the same possible future visits and future costs.
+// The lower-cost arrival dominates; no approximate filtering is used.
+struct BFSKey {
+    bitset<MAXN> used;
+    int day, cx, cy, time;
+    bool operator==(const BFSKey& a) const {
+        return used==a.used && day==a.day && cx==a.cx && cy==a.cy && time==a.time;
+    }
+};
+struct BFSKeyHash {
+    size_t operator()(const BFSKey& k) const {
+        size_t h=hash<bitset<MAXN>>{}(k.used);
+        for (int v : {k.day,k.cx,k.cy,k.time})
+            h ^= hash<int>{}(v) + size_t(0x9e3779b9) + (h<<6) + (h>>2);
+        return h;
+    }
+};
 struct BFSSolver {
     UserConfig cfg;
     vector<int> candIdx;
@@ -21,6 +38,10 @@ struct BFSSolver {
     long long candidatesChecked = 0, candidatesRejected = 0;
     SearchBudget& budget;
     bool bestFromBfs = false;
+    // Every edge advances depth = visits + day - 1. Identical states therefore
+    // occur at the same BFS level. Only the next-level hash map is necessary.
+    unordered_map<BFSKey,size_t,BFSKeyHash> nextSeen;
+    int expandingDepth = -1;
 
     BFSSolver(const UserConfig& c, SearchBudget& b) : cfg(c), budget(b) {
         // One physical attraction may be visited at most once. Ignore duplicate IDs.
@@ -36,10 +57,22 @@ struct BFSSolver {
 
     bool enqueue(const BFSNode& child) {
         if (!budget.admit()) return false;
-        size_t id = states.size();
-        states.push_back(child);
-        pending.push(id);
-        peakQueue = max(peakQueue, pending.size());
+        BFSKey key{child.used,child.day,child.cx,child.cy,child.cMin};
+        size_t id;
+        auto it = nextSeen.find(key);
+        if (it != nextSeen.end()) {
+            ++nodesPruned; // exact duplicate/dominated arrivals, not B&B
+            id = it->second;
+            if (child.cost >= states[id].cost - 1e-9) return true;
+            // The FIFO has not expanded this next-layer node yet.
+            states[id] = child;
+        } else {
+            id = states.size();
+            states.push_back(child);
+            nextSeen.emplace(move(key),id);
+            pending.push(id);
+            peakQueue = max(peakQueue, pending.size());
+        }
         size_t bestCount = bestFromBfs ? states[bestId].visitedCount : bestPlan.size();
         double incumbentCost = bestFromBfs ? states[bestId].cost : bestCost;
         if (child.visitedCount > (int)bestCount ||
@@ -68,6 +101,11 @@ struct BFSSolver {
             pending.pop();
             // Copy: appending a child can reallocate the state pool.
             BFSNode cur = states[id];
+            int depth = cur.visitedCount + cur.day - 1;
+            if (depth != expandingDepth) {
+                nextSeen.clear();
+                expandingDepth = depth;
+            }
             ++nodesExplored;
             if (cur.visitedCount == (int)candIdx.size()) continue;
 

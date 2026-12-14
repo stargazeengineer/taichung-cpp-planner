@@ -30,9 +30,9 @@ const int DAY_END = 21 * 60 + 30;    // 21:30
 const double DIST_WEIGHT = 3.0;      // Weight of distance in total cost
 const double GRID_TO_KM = 2.5;       // Approximate km per grid unit fallback
 // Shared limits per independent algorithm run (including Greedy initialization).
-const double SEARCH_LIMIT_MS = 5000.0; // 0 = unlimited time
-const size_t SEARCH_STATE_LIMIT = 500000; // 0 = unlimited generated states
-const size_t MAX_MEMO_STATES = SEARCH_STATE_LIMIT; // DFS cache safety cap
+const double SEARCH_LIMIT_MS = 0.0; // 0 = unlimited time
+const size_t SEARCH_STATE_LIMIT = 0; // 0 = unlimited generated states
+const size_t MAX_MEMO_STATES = 500000; // Cache size only; never stops search
 
 struct SearchBudget {
     chrono::steady_clock::time_point start = chrono::steady_clock::now();
