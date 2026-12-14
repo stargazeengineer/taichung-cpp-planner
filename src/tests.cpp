@@ -33,7 +33,33 @@ int main(){
     g=runGreedy(c);check(g,c);assert(g.steps.size()==7&&abs(g.cost-323.1)<1e-7);
     c.days=1;c.maxBudget=1;c.wantIds={0,130};for(auto r:{runDfs(c),runGreedy(c),runBfs(c)}){check(r,c);assert(r.steps.empty());}
     c.maxBudget=0;c.wantIds={130};for(auto r:{runDfs(c),runGreedy(c),runBfs(c)}){check(r,c);assert(r.steps.size()==1);}
+    // Exact multi-day case: 3 visits cannot be achieved on one day in this model.
+    c.days=2;c.maxBudget=0;c.wantIds={16,83,125};
+    d=runDfs(c);b=runBfs(c);g=runGreedy(c);
+    check(d,c);check(b,c);check(g,c);
+    assert(d.optimal&&b.optimal&&b.steps.size()==3&&abs(b.cost-350.0)<1e-7);
+    assert(b.steps.front().day==1&&b.steps.back().day==2&&b.solutionSource=="BFS search");
+    // State-limit and time-limit semantics are identical for all three solvers.
+    for(int algo=0;algo<3;algo++) {
+        SearchBudget limit;limit.stateLimit=2;
+        auto r=algo==0?runDfs(c,limit):algo==1?runGreedy(c,limit):runBfs(c,limit);
+        check(r,c);assert(r.status=="STATE LIMIT"&&r.generated==2&&!r.optimal);
+        SearchBudget expired;expired.start-=chrono::seconds(6);
+        r=algo==0?runDfs(c,expired):algo==1?runGreedy(c,expired):runBfs(c,expired);
+        check(r,c);assert(r.status=="TIME LIMIT"&&r.generated==0&&!r.optimal);
+    }
+    // Larger cases: BFS must retain at least the common feasible seed.
+    c.wantIds.clear();for(int i=0;i<spotCnt;i++)if(spots[i].id!=130)c.wantIds.push_back(spots[i].id);
+    for(int days:{2,3,4}) {
+        c.days=days;g=runGreedy(c);b=runBfs(c);d=runDfs(c);
+        check(b,c);check(d,c);check(g,c);
+        for(const auto& r:{b,d}) {
+            assert(r.generated<=SEARCH_STATE_LIMIT);
+            assert(r.steps.size()>g.steps.size()||(r.steps.size()==g.steps.size()&&r.cost<=g.cost+1e-7));
+        }
+        assert(b.steps.front().day==1&&b.steps.back().day>1);
+    }
     assert(string(planner_preview("xy|s0|24.137|120.687|31|11")).find("error")!=string::npos);
     assert(string(planner_solve("2|0|custom||name|s0|24.137|120.687|9|11")).find("error")!=string::npos);
-    cout<<"PASS: location matching, original 5/10/28 cases, optional NCHU, budget, validation, itinerary consistency\n";
+    cout<<"PASS: location matching, original 5/10/28 cases, optional NCHU, budget, validation, itinerary consistency, shared limits and multi-day BFS\n";
 }

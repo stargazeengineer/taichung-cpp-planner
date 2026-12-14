@@ -1,6 +1,5 @@
 #pragma once
 #include "dfs.hpp"
-const size_t MAX_STORED_STATES = 500000;
 struct BFSNode {
     int day = 1, cx = 0, cy = 0, cMin = DAY_START;
     int visitedCount = 0;
@@ -20,10 +19,10 @@ struct BFSSolver {
     size_t bestId = 0, peakQueue = 0;
     long long nodesExplored = 0, nodesPruned = 0;
     long long candidatesChecked = 0, candidatesRejected = 0;
-    bool timedOut = false, stateLimitReached = false;
-    chrono::steady_clock::time_point searchStart;
+    SearchBudget& budget;
+    bool bestFromBfs = false;
 
-    explicit BFSSolver(const UserConfig& c) : cfg(c) {
+    BFSSolver(const UserConfig& c, SearchBudget& b) : cfg(c), budget(b) {
         // One physical attraction may be visited at most once. Ignore duplicate IDs.
         bitset<MAXN> seen;
         for (int id : cfg.wantIds) {
@@ -35,45 +34,36 @@ struct BFSSolver {
         }
     }
 
-    bool timeLimitReached() {
-        if (SEARCH_LIMIT_MS > 0 &&
-            chrono::duration<double, milli>(chrono::steady_clock::now() - searchStart).count() >= SEARCH_LIMIT_MS) {
-            timedOut = true;
-            return true;
-        }
-        return false;
-    }
-
     bool enqueue(const BFSNode& child) {
-        if (timeLimitReached()) return false;
-        if (MAX_STORED_STATES > 0 && states.size() >= MAX_STORED_STATES) {
-            stateLimitReached = true;
-            return false;
-        }
+        if (!budget.admit()) return false;
         size_t id = states.size();
         states.push_back(child);
         pending.push(id);
         peakQueue = max(peakQueue, pending.size());
-        const BFSNode& best = states[bestId];
-        if (child.visitedCount > best.visitedCount ||
-            (child.visitedCount == best.visitedCount && child.cost < best.cost - 1e-9)) {
+        size_t bestCount = bestFromBfs ? states[bestId].visitedCount : bestPlan.size();
+        double incumbentCost = bestFromBfs ? states[bestId].cost : bestCost;
+        if (child.visitedCount > (int)bestCount ||
+            (child.visitedCount == (int)bestCount && child.cost < incumbentCost - 1e-9)) {
             bestId = id;
+            bestFromBfs = true;
         }
         return true;
     }
 
     void solve() {
+        // Same feasible initial solution as DFS; not added to the FIFO queue.
+        auto g = buildGreedyPlan(cfg, budget);
+        bestPlan = move(g.ans);
+        bestCost = g.totCost;
         BFSNode root;
         root.cx = cfg.startX;
         root.cy = cfg.startY;
         root.step.spotIdx = -1;
-        states.push_back(root);
-        pending.push(0);
-        peakQueue = 1;
+        if (!enqueue(root)) return;
 
         bool hasBudget = cfg.maxBudget > 0.0;
-        while (!pending.empty() && !timedOut && !stateLimitReached) {
-            if (timeLimitReached()) break;
+        while (!pending.empty() && !budget.stopped()) {
+            if (!budget.checkTime()) break;
             size_t id = pending.front();
             pending.pop();
             // Copy: appending a child can reallocate the state pool.
@@ -115,7 +105,7 @@ struct BFSSolver {
                               m.distKm, m.crowd, m.cost};
                 if (!enqueue(child)) break;
             }
-            if (timedOut || stateLimitReached) break;
+            if (budget.stopped()) break;
 
             // Identical day-reset policy to DFS, even when the day is empty.
             if (cur.day < cfg.days) {
@@ -132,6 +122,8 @@ struct BFSSolver {
         }
 
         // Recover the best path by following parent indices back to the root.
+        if (!bestFromBfs) return; // keep the feasible seed if BFS did not improve it
+        bestPlan.clear();
         bestCost = states[bestId].cost;
         for (size_t id = bestId; id != numeric_limits<size_t>::max(); id = states[id].parent) {
             if (states[id].step.spotIdx >= 0) bestPlan.push_back(states[id].step);

@@ -1,5 +1,5 @@
 #pragma once
-#include "model.hpp"
+#include "greedy.hpp"
 struct CandidateMove {
     int k;
     int arr, st, dep, crowd;
@@ -11,8 +11,7 @@ struct BnBSolver {
     vector<int> candIdx;
     vector<double> minSpotCost;
     vector<int> minSpotMinutes, timeOrder, costOrder;
-    chrono::steady_clock::time_point searchStart;
-    bool timedOut = false;
+    SearchBudget& budget;
     vector<bool> used;
 
     // Memoization: best cost seen for each identical DFS state.
@@ -21,10 +20,11 @@ struct BnBSolver {
     vector<PlanStep> curPlan;
     vector<PlanStep> bestPlan;
     double bestCost = 1e18;
+    bool bestFromDfs = false;
     long long nodesExplored = 0;
     long long nodesPruned = 0;
 
-    BnBSolver( const UserConfig& c ) : cfg( c ) {
+    BnBSolver(const UserConfig& c, SearchBudget& b) : cfg(c), budget(b) {
         for( int id : cfg.wantIds ){
             int idx = findSpotIdxById( id );
             if( idx != -1 ) candIdx.push_back( idx );
@@ -74,55 +74,12 @@ struct BnBSolver {
         return key;
     }
 
-    // Seed bestPlan with Greedy solution (with loop guard against infinite loops)
-    void seedWithGreedy(){
-        vector<bool> gUsed( candIdx.size(), false );
-        vector<PlanStep> gPlan;
-        double gCost = 0.0;
-        bool hasBudget = ( cfg.maxBudget > 0.0 );
-        int maxSteps = (int)candIdx.size();
-
-        for( int d = 1; d <= cfg.days; d++ ){
-            int cx = cfg.startX, cy = cfg.startY, cMin = DAY_START;
-            int prevMin = cMin;
-            int stepsInDay = 0;
-
-            while( stepsInDay < maxSteps ){
-                int bestK = -1;
-                double bCost = 1e18;
-                int bArr = 0, bSt = 0, bDep = 0, bCrowd = 0;
-                double bDistKm = 0.0;
-
-                for( int k = 0; k < (int)candIdx.size(); k++ ){
-                    if( gUsed[k] ) continue;
-                    int arr, st, dep, crowd;
-                    double distKm, cost;
-                    if( tryVisit( cx, cy, cMin, candIdx[k], arr, st, dep, distKm, crowd, cost ) ){
-                        if( hasBudget && ( gCost + cost > cfg.maxBudget + 1e-9 ) ) continue;
-                        if( cost < bCost ){
-                            bCost = cost;
-                            bestK = k;
-                            bArr = arr; bSt = st; bDep = dep;
-                            bDistKm = distKm; bCrowd = crowd;
-                        }
-                    }
-                }
-                if( bestK == -1 ) break;
-                if( bDep <= prevMin ) break;
-
-                gUsed[bestK] = true;
-                int sIdx = candIdx[bestK];
-                gPlan.push_back( { d, sIdx, bArr, bSt, bDep, bDistKm, bCrowd, bCost } );
-                gCost += bCost;
-                cx = spots[sIdx].x;
-                cy = spots[sIdx].y;
-                cMin = bDep;
-                prevMin = cMin;
-                stepsInDay++;
-            }
-        }
-        bestPlan = gPlan;
-        bestCost = gCost;
+    // Both exact-search strategies use the identical Greedy incumbent.
+    // Its time and state count are included in their own resource budgets.
+    void seedWithGreedy() {
+        auto g = buildGreedyPlan(cfg, budget);
+        bestPlan = move(g.ans);
+        bestCost = g.totCost;
     }
 
     // Relax the day boundaries, waiting and opening-hour constraints.
@@ -163,14 +120,7 @@ struct BnBSolver {
     }
 
     void dfs(int day, int cx, int cy, int cMin, double curCost) {
-        if (timedOut) return;
-        // Check periodically to avoid timing overhead at every node.
-        if (SEARCH_LIMIT_MS > 0 && (nodesExplored % 1024 == 0) &&
-            chrono::duration<double, milli>(chrono::steady_clock::now() - searchStart).count()
-                >= SEARCH_LIMIT_MS) {
-            timedOut = true;
-            return;
-        }
+        if (!budget.admit()) return;
         nodesExplored++;
 
         int curCnt = (int)curPlan.size();
@@ -181,6 +131,7 @@ struct BnBSolver {
             (curCnt == bestCnt && curCost < bestCost - 1e-9)) {
             bestPlan = curPlan;
             bestCost = curCost;
+            bestFromDfs = true;
             bestCnt = curCnt;
         }
 
@@ -220,7 +171,7 @@ struct BnBSolver {
         // at the memory cap. Skipping a cache insertion does not prune a branch.
         if (memoIt != memo.end()) {
             memoIt->second = curCost;
-        } else if (memo.size() < MAX_MEMO_STATES) {
+        } else if ((MAX_MEMO_STATES == 0 || memo.size() < MAX_MEMO_STATES)) {
             memo.emplace(std::move(stateKey), curCost);
         }
 
@@ -271,7 +222,7 @@ struct BnBSolver {
 
             curPlan.pop_back();
             used[m.k] = false;
-            if (timedOut) return;
+            if (budget.stopped()) return;
         }
 
         // Moving to the next day always increases 'day', so this transition

@@ -12,7 +12,7 @@ struct PlanResult {
     long long candidatesRejected = 0;
 };
 
-PlanResult buildGreedyPlan(const UserConfig& cfg) {
+PlanResult buildGreedyPlan(const UserConfig& cfg, SearchBudget& budget) {
     PlanResult result;
 
     vector<int> candIdx;
@@ -30,11 +30,13 @@ PlanResult buildGreedyPlan(const UserConfig& cfg) {
     bool hasBudget = (cfg.maxBudget > 0.0);
 
     for (int d = 1; d <= cfg.days; d++) {
+        if (!budget.admit()) return result; // daily initial state
         int cx = cfg.startX;
         int cy = cfg.startY;
         int cMin = DAY_START;
 
         while (true) {
+            if (!budget.checkTime()) return result;
             // One itinerary state: the initial position or a state after a visit.
             ++result.nodesExplored;
             int bestK = -1;
@@ -50,6 +52,7 @@ PlanResult buildGreedyPlan(const UserConfig& cfg) {
             for (int k = 0; k < (int)candIdx.size(); k++) {
                 if (used[k])
                     continue;
+                if (!budget.checkTime()) return result;
 
                 result.candidatesChecked++;
 
@@ -87,6 +90,7 @@ PlanResult buildGreedyPlan(const UserConfig& cfg) {
             if (bestK == -1)
                 break;
 
+            if (!budget.admit()) return result; // selected visit state
             used[bestK] = true;
 
             int sIdx = candIdx[bestK];

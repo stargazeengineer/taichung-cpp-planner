@@ -29,9 +29,44 @@ const int DAY_START = 9 * 60;        // 09:00
 const int DAY_END = 21 * 60 + 30;    // 21:30
 const double DIST_WEIGHT = 3.0;      // Weight of distance in total cost
 const double GRID_TO_KM = 2.5;       // Approximate km per grid unit fallback
-// 0 = unlimited exact search. Positive value = time-limited search.
-const double SEARCH_LIMIT_MS = 5000.0;
-const size_t MAX_MEMO_STATES = 500000; // Cap the number of cached states
+// Shared limits per independent algorithm run (including Greedy initialization).
+const double SEARCH_LIMIT_MS = 5000.0; // 0 = unlimited time
+const size_t SEARCH_STATE_LIMIT = 500000; // 0 = unlimited generated states
+const size_t MAX_MEMO_STATES = SEARCH_STATE_LIMIT; // DFS cache safety cap
+
+struct SearchBudget {
+    chrono::steady_clock::time_point start = chrono::steady_clock::now();
+    double timeLimitMs = SEARCH_LIMIT_MS;
+    size_t stateLimit = SEARCH_STATE_LIMIT;
+    size_t generated = 0;
+    bool timedOut = false, stateLimitReached = false;
+    bool stopped() const { return timedOut || stateLimitReached; }
+    bool checkTime() {
+        if (stopped()) return false;
+        if (timeLimitMs > 0 && chrono::duration<double, milli>(
+                chrono::steady_clock::now() - start).count() >= timeLimitMs) {
+            timedOut = true;
+            return false;
+        }
+        return true;
+    }
+    // Each accepted search-tree state consumes one unit, including the root,
+    // a visit, or a day-reset state. Pruned DFS entries also consume one unit.
+    bool admit() {
+        if (!checkTime()) return false;
+        if (stateLimit > 0 && generated >= stateLimit) {
+            stateLimitReached = true;
+            return false;
+        }
+        ++generated;
+        return true;
+    }
+    string status(bool heuristic = false) const {
+        if (timedOut) return "TIME LIMIT";
+        if (stateLimitReached) return "STATE LIMIT";
+        return heuristic ? "FINISHED (heuristic)" : "COMPLETE";
+    }
+};
 
 struct Spot {
     int id;
