@@ -1,0 +1,39 @@
+#define main planner_native_main
+#include "app.cpp"
+#undef main
+#include <cassert>
+
+void check(const Result& r,const UserConfig& c){
+    set<int> usedIds; int day=0, x=0,y=0,t=0;double cost=0;
+    for(const auto& p:r.steps){
+        const auto& s=spots[p.spotIdx];
+        assert(p.day>=1&&p.day<=c.days&&p.day>=day);
+        if(p.day!=day){day=p.day;x=c.startX;y=c.startY;t=DAY_START;}
+        assert(find(c.wantIds.begin(),c.wantIds.end(),s.id)!=c.wantIds.end());
+        assert(usedIds.insert(s.id).second);
+        int a,b,e,crowd;double dist,stepCost;
+        assert(tryVisit(x,y,t,p.spotIdx,a,b,e,dist,crowd,stepCost));
+        assert(a==p.arrMin&&b==p.startMin&&e==p.depMin&&crowd==p.crowd);
+        assert(abs(dist-p.distKm)<1e-8&&abs(stepCost-p.cost)<1e-8);
+        cost+=stepCost;x=s.x;y=s.y;t=e;
+    }
+    assert(abs(cost-r.cost)<1e-7);
+    assert(c.maxBudget<=0||cost<=c.maxBudget+1e-7);
+}
+int main(){
+    init();assert(spotCnt==29);
+    auto train=startFrom({"name","s88","24.137","120.687","9","11"});assert(train.x==10&&train.y==11);
+    auto nchu=startFrom({"name","s130","24.137","120.687","9","11"});assert(nchu.x==9&&nchu.y==12);
+    auto nearest=startFrom({"geo","s0","24.12408","120.67506","9","11"});assert(nearest.id==130);
+    UserConfig c;c.wantIds={0,3,6,7,48};
+    auto d=runDfs(c),g=runGreedy(c),b=runBfs(c);check(d,c);check(g,c);check(b,c);
+    assert(d.optimal&&b.optimal&&d.steps.size()==5&&b.steps.size()==5&&abs(d.cost-182.2)<1e-7&&abs(b.cost-d.cost)<1e-7);
+    c.days=4;c.wantIds=preset10;d=runDfs(c);check(d,c);assert(d.optimal&&d.steps.size()==10&&abs(d.cost-659.4)<1e-7);
+    c.days=2;c.wantIds.clear();for(int i=0;i<spotCnt;i++)if(spots[i].id!=130)c.wantIds.push_back(spots[i].id);
+    g=runGreedy(c);check(g,c);assert(g.steps.size()==7&&abs(g.cost-323.1)<1e-7);
+    c.days=1;c.maxBudget=1;c.wantIds={0,130};for(auto r:{runDfs(c),runGreedy(c),runBfs(c)}){check(r,c);assert(r.steps.empty());}
+    c.maxBudget=0;c.wantIds={130};for(auto r:{runDfs(c),runGreedy(c),runBfs(c)}){check(r,c);assert(r.steps.size()==1);}
+    assert(string(planner_preview("xy|s0|24.137|120.687|31|11")).find("error")!=string::npos);
+    assert(string(planner_solve("2|0|custom||name|s0|24.137|120.687|9|11")).find("error")!=string::npos);
+    cout<<"PASS: location matching, original 5/10/28 cases, optional NCHU, budget, validation, itinerary consistency\n";
+}
