@@ -37,11 +37,37 @@ function showMap(panel){
 }
 function selectPanel(id){document.querySelectorAll('.panel').forEach(p=>p.hidden=p.id!==id);document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.panel===id)));const panel=$(id);if(panel)showMap(panel);}
 $('result').addEventListener('click',e=>{ const b=e.target.closest('button');if(!b)return;if(b.dataset.panel)selectPanel(b.dataset.panel);if(b.dataset.download){const source=$(b.dataset.download);if(!source)return;const isCsv=b.dataset.filename.endsWith('.csv');const blob=new Blob([isCsv?'\uFEFF':'',source.value],{type:isCsv?'text/csv;charset=utf-8':'application/json;charset=utf-8'});const url=URL.createObjectURL(blob), a=document.createElement('a');a.href=url;a.download=b.dataset.filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}});
-function finish(){busy=false;$('run').disabled=!loaded;requestPreview();}
-try{worker=new Worker('./worker.js');worker.onmessage=({data:m})=>{
- if(m.type==='ready'){loaded=true;$('run').disabled=false;status('C++ 引擎已就緒。');requestPreview();}
- else if(m.type==='preview'&&m.id===lastPreview){$('start-preview').innerHTML=m.html;}
- else if(m.type==='solve'&&m.id===currentRun){clearMaps();$('result').innerHTML=m.html;selectPanel('plan0');status('運算完成。');finish();}
- else if(m.type==='fatal'||m.type==='error'){status('C++ 引擎錯誤：'+m.error);if(m.type==='fatal')loaded=false;finish();}
-};worker.onerror=e=>{loaded=false;status('引擎載入失敗：'+e.message);finish();};}catch(e){status('無法啟動 C++ 引擎：'+e.message);}
-$('settings').addEventListener('submit',e=>{e.preventDefault();if(!loaded||busy)return;const ids=[...document.querySelectorAll('input[name=spot]:checked')].map(e=>e.value).join(',');const request=[$('days').value,$('budget').value,$('preset').value,ids,startRequest()].join('|');busy=true;$('run').disabled=true;status('C++ 正在運算三種演算法…');clearMaps();$('result').innerHTML='<div class="notice busy" role="status">正在搜尋行程…<progress></progress>三種演算法各有約五秒與 50 萬生成狀態上限。介面仍可操作。</div>';currentRun=++sequence;worker.postMessage({type:'solve',id:currentRun,request});});
+function finish(){busy=false;$('run').disabled=!loaded;$('stop').disabled=true;requestPreview();}
+function launchWorker(message='正在載入 C++ 引擎…') {
+ loaded=false;busy=false;$('run').disabled=true;$('stop').disabled=true;status(message);
+ try {
+   const w=new Worker('./worker.js');worker=w;
+   w.onmessage=({data:m})=>{
+     if(w!==worker)return;
+     if(m.type==='ready'){loaded=true;$('run').disabled=false;status('C++ 引擎已就緒。');requestPreview();}
+     else if(m.type==='preview'&&m.id===lastPreview){$('start-preview').innerHTML=m.html;}
+     else if(m.type==='solve'&&m.id===currentRun){clearMaps();$('result').innerHTML=m.html;selectPanel('plan0');status('運算完成。');$('run-message').textContent='';finish();}
+     else if(m.type==='fatal'||m.type==='error'){
+       if(m.type==='fatal'){loaded=false;status('C++ 引擎載入失敗：'+m.error);finish();}
+       else {w.terminate();launchWorker('搜尋失敗，正在重新啟動引擎…');$('run-message').textContent='運算失敗（可能是記憶體不足）：'+m.error+'。建議減少景點或設定時間上限。';}
+     }
+   };
+   w.onerror=e=>{if(w!==worker)return;w.terminate();loaded=false;finish();status('引擎錯誤：'+e.message);$('run-message').textContent='搜尋未完成，可能是記憶體不足。請重新整理網頁，縮小案例後再試。';};
+ }catch(e){status('無法啟動 C++ 引擎：'+e.message);}
+}
+launchWorker();
+$('stop').addEventListener('click',()=>{
+ if(!busy)return;
+ worker.terminate();currentRun=++sequence;
+ $('run-message').textContent='已手動停止本次搜尋。未完成的運算沒有結果；先前已完成的畫面保留。';
+ launchWorker('已停止，正在重啟 C++ 引擎…');
+});
+$('settings').addEventListener('submit',e=>{
+ e.preventDefault();if(!loaded||busy)return;
+ const ids=[...document.querySelectorAll('input[name=spot]:checked')].map(e=>e.value).join(',');
+ const algo=$('algorithm').value,seconds=$('time-limit').value;
+ const request=[$('days').value,$('budget').value,$('preset').value,ids,startRequest(),algo,seconds].join('|');
+ busy=true;$('run').disabled=true;$('stop').disabled=false;status('C++ 正在搜尋…');
+ $('run-message').textContent=(seconds==='0'?'無自動時間上限。':'每種演算法最多 '+seconds+' 秒。')+' 可手動停止；全部比較須等待所有演算法完成。';
+ currentRun=++sequence;worker.postMessage({type:'solve',id:currentRun,request});
+});
