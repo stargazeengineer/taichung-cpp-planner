@@ -13,6 +13,8 @@
 #include <map>
 #include <numeric>
 #include <queue>
+#include <deque>
+#include <new>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -39,8 +41,8 @@ struct SearchBudget {
     double timeLimitMs = SEARCH_LIMIT_MS;
     size_t stateLimit = SEARCH_STATE_LIMIT;
     size_t generated = 0;
-    bool timedOut = false, stateLimitReached = false;
-    bool stopped() const { return timedOut || stateLimitReached; }
+    bool timedOut = false, stateLimitReached = false, memoryExhausted = false;
+    bool stopped() const { return timedOut || stateLimitReached || memoryExhausted; }
     bool checkTime() {
         if (stopped()) return false;
         if (timeLimitMs > 0 && chrono::duration<double, milli>(
@@ -62,6 +64,7 @@ struct SearchBudget {
         return true;
     }
     string status(bool heuristic = false) const {
+        if (memoryExhausted) return "MEMORY EXHAUSTED";
         if (timedOut) return "TIME LIMIT";
         if (stateLimitReached) return "STATE LIMIT";
         return heuristic ? "FINISHED (heuristic)" : "COMPLETE";
