@@ -12,6 +12,7 @@ struct BnBSolver {
     vector<double> minSpotCost;
     vector<int> minSpotMinutes, timeOrder, costOrder;
     SearchBudget& budget;
+    bool useBounds = true;
     vector<bool> used;
 
     // Memoization: best cost seen for each identical DFS state.
@@ -23,8 +24,9 @@ struct BnBSolver {
     bool bestFromDfs = false;
     long long nodesExplored = 0;
     long long nodesPruned = 0;
+    long long memoPruned = 0, boundPruned = 0;
 
-    BnBSolver(const UserConfig& c, SearchBudget& b) : cfg(c), budget(b) {
+    BnBSolver(const UserConfig& c, SearchBudget& b, bool bounds = true) : cfg(c), budget(b), useBounds(bounds) {
         for( int id : cfg.wantIds ){
             int idx = findSpotIdxById( id );
             if( idx != -1 ) candIdx.push_back( idx );
@@ -74,11 +76,13 @@ struct BnBSolver {
         return key;
     }
 
-    // Both exact-search strategies use the identical Greedy incumbent.
-    // Its time and state count are included in their own resource budgets.
+    // Both DFS modes use the same Greedy incumbent and memoization.
+    // Its time and state count are included in their resource budgets.
     void seedWithGreedy() {
         auto g = buildGreedyPlan(cfg, budget);
         bestPlan = move(g.ans);
+        bestPlan.reserve(candIdx.size());
+        curPlan.reserve(candIdx.size());
         bestCost = g.totCost;
     }
 
@@ -144,26 +148,25 @@ struct BnBSolver {
 
         if (memoIt != memo.end() &&
             memoIt->second <= curCost + 1e-9) {
-            nodesPruned++;
+            ++nodesPruned; ++memoPruned;
             return;
         }
 
-        // Branch and Bound: optimistic upper bound on additional visits.
-        int maxAdd = calcMaxAdditionalSpots(day, cMin, curCost);
-
-        if (curCnt + maxAdd < bestCnt) {
-            nodesPruned++;
-            return;
-        }
-
-        // If we can only tie the best visit count, check the cost lower bound.
-        if (curCnt + maxAdd == bestCnt) {
-            int needed = bestCnt - curCnt;
-            double lbAdditionalCost = calcMinAdditionalCost(needed);
-
-            if (curCost + lbAdditionalCost >= bestCost - 1e-9) {
-                nodesPruned++;
+        // Keep the traversal, incumbent, feasibility checks and memoization
+        // identical. Only these objective bounds are optional.
+        if (useBounds) {
+            int maxAdd = calcMaxAdditionalSpots(day, cMin, curCost);
+            if (curCnt + maxAdd < bestCnt) {
+                ++nodesPruned; ++boundPruned;
                 return;
+            }
+            if (curCnt + maxAdd == bestCnt) {
+                int needed = bestCnt - curCnt;
+                double lbAdditionalCost = calcMinAdditionalCost(needed);
+                if (curCost + lbAdditionalCost >= bestCost - 1e-9) {
+                    ++nodesPruned; ++boundPruned;
+                    return;
+                }
             }
         }
 
